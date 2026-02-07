@@ -12,6 +12,12 @@ const mockSerialAPI = {
 
 const serialAPI = typeof window !== 'undefined' && window.serial ? window.serial : mockSerialAPI
 
+export interface CommandResult {
+  status: 'ok' | 'error'
+  message: string
+  timestamp: number
+}
+
 export function useSerial() {
   const [ports, setPorts] = useState<SerialPortInfo[]>([])
   const [connected, setConnected] = useState(false)
@@ -19,6 +25,9 @@ export function useSerial() {
   const [error, setError] = useState<string | null>(null)
   const [receivedData, setReceivedData] = useState<string[]>([])
   const [deviceName, setDeviceName] = useState('')
+  const [lastCommandResult, setLastCommandResult] = useState<CommandResult | null>(null)
+  const [bleEnabled, setBleEnabled] = useState(true)
+  const [bleStatus, setBleStatus] = useState<'connected' | 'advertising' | 'paired' | 'pair_fail' | 'off' | 'unknown'>('unknown')
 
   const listPorts = useCallback(async () => {
     try {
@@ -43,8 +52,10 @@ export function useSerial() {
       setError(null)
       await serialAPI.connect(portPath, baudRate)
       setConnected(true)
-      // Query current device name after connecting
+      // Query current device name, BLE toggle state, and BLE status after connecting
       await serialAPI.send('N')
+      await serialAPI.send('T')
+      await serialAPI.send('S')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to connect')
       throw err
@@ -61,6 +72,8 @@ export function useSerial() {
       setConnected(false)
       setReceivedData([])
       setDeviceName('')
+      setBleEnabled(true)
+      setBleStatus('unknown')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to disconnect')
       throw err
@@ -89,17 +102,47 @@ export function useSerial() {
   }, [])
 
   useEffect(() => {
+    let lineBuffer = ''
+
     serialAPI.onData((data: string) => {
-      const trimmed = data.trim()
-      if (trimmed.startsWith('NAME:')) {
-        setDeviceName(trimmed.substring(5))
-        return
+      lineBuffer += data
+      const lines = lineBuffer.split(/\r?\n/)
+      // Keep the last incomplete line in the buffer
+      lineBuffer = lines.pop() || ''
+
+      for (const raw of lines) {
+        const line = raw.trim()
+        if (!line) continue
+
+        if (line.startsWith('STATUS:')) {
+          const status = line.substring(7)
+          if (status === 'CONNECTED') setBleStatus('connected')
+          else if (status === 'ADVERTISING') setBleStatus('advertising')
+          else if (status === 'DISCONNECTED') setBleStatus('advertising')
+          else if (status === 'PAIRED') setBleStatus('paired')
+          else if (status === 'PAIR_FAIL') setBleStatus('pair_fail')
+          else if (status === 'OFF') setBleStatus('off')
+        } else if (line.startsWith('NAME:')) {
+          setDeviceName(line.substring(5))
+        } else if (line === 'BLE:ON') {
+          setBleEnabled(true)
+          setBleStatus('advertising')
+        } else if (line === 'BLE:OFF') {
+          setBleEnabled(false)
+          setBleStatus('off')
+        } else if (line === 'OK') {
+          setLastCommandResult({ status: 'ok', message: 'OK', timestamp: Date.now() })
+        } else if (line.startsWith('ERR:')) {
+          setLastCommandResult({ status: 'error', message: line, timestamp: Date.now() })
+        } else {
+          setReceivedData(prev => [...prev, line])
+        }
       }
-      setReceivedData(prev => [...prev, data])
     })
 
+    listPorts()
     checkConnection()
-  }, [checkConnection])
+  }, [checkConnection, listPorts])
 
   return {
     ports,
@@ -108,6 +151,9 @@ export function useSerial() {
     error,
     receivedData,
     deviceName,
+    lastCommandResult,
+    bleEnabled,
+    bleStatus,
     listPorts,
     refreshPorts,
     connect,

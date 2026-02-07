@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react'
+import type { CommandResult } from '../hooks/useSerial'
 
 interface ConnectionPanelProps {
   ports: Array<{ path: string; manufacturer?: string }>
   connected: boolean
   connecting: boolean
+  selectedPort: string
   onPortSelect: (port: string) => void
   onRefresh: () => void
   onConnect: () => void
@@ -11,22 +13,41 @@ interface ConnectionPanelProps {
   error?: string
   deviceName?: string
   onSetDeviceName?: (name: string) => void
+  onResetPairing?: () => void
+  lastCommandResult?: CommandResult | null
+  bleEnabled?: boolean
+  onToggleBle?: (enabled: boolean) => void
 }
 
 export function ConnectionPanel({
   ports,
   connected,
   connecting,
+  selectedPort,
   onPortSelect,
   onRefresh,
   onConnect,
   onDisconnect,
   error,
   deviceName,
-  onSetDeviceName
+  onSetDeviceName,
+  onResetPairing,
+  lastCommandResult,
+  bleEnabled,
+  onToggleBle
 }: ConnectionPanelProps) {
-  const [selectedPort, setSelectedPort] = useState('')
   const [nameInput, setNameInput] = useState(deviceName || '')
+  const [showResult, setShowResult] = useState(false)
+  const [resultSnapshot, setResultSnapshot] = useState<CommandResult | null>(null)
+
+  useEffect(() => {
+    if (lastCommandResult) {
+      setResultSnapshot(lastCommandResult)
+      setShowResult(true)
+      const timer = setTimeout(() => setShowResult(false), 3000)
+      return () => clearTimeout(timer)
+    }
+  }, [lastCommandResult])
 
   useEffect(() => {
     if (deviceName) {
@@ -35,9 +56,7 @@ export function ConnectionPanel({
   }, [deviceName])
 
   const handlePortChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const port = e.target.value
-    setSelectedPort(port)
-    onPortSelect(port)
+    onPortSelect(e.target.value)
   }
 
   return (
@@ -94,7 +113,27 @@ export function ConnectionPanel({
         )}
       </div>
 
-      {connected && onSetDeviceName && deviceName && (
+      {connected && onToggleBle && (
+        <div className="mt-3 pt-3 border-t border-gray-700">
+          <div className="flex items-center justify-between">
+            <label className="text-sm text-gray-400">Bluetooth</label>
+            <button
+              onClick={() => onToggleBle(!bleEnabled)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                bleEnabled ? 'bg-blue-600' : 'bg-gray-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                  bleEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {connected && onSetDeviceName && (
         <div className="mt-3 pt-3 border-t border-gray-700">
           <label className="block text-sm text-gray-400 mb-1">Device Name</label>
           <div className="flex gap-2">
@@ -117,7 +156,22 @@ export function ConnectionPanel({
             >
               Set
             </button>
+            {showResult && resultSnapshot && (
+              <span className={`flex items-center text-sm font-medium ${
+                resultSnapshot.status === 'ok' ? 'text-green-400' : 'text-red-400'
+              }`}>
+                {resultSnapshot.status === 'ok' ? '✓' : '✗'}
+              </span>
+            )}
           </div>
+          {onResetPairing && (
+            <button
+              onClick={onResetPairing}
+              className="mt-2 w-full px-3 py-2 bg-red-700 text-white rounded hover:bg-red-600 text-sm font-medium"
+            >
+              Reset Pairing
+            </button>
+          )}
         </div>
       )}
 

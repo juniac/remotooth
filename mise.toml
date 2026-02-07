@@ -1,0 +1,13 @@
+[tools]
+python = "3.12.12"
+uv = "latest"
+
+[settings]
+python.uv_venv_auto = true
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+
+[tasks.install]
+run = "uv pip install -r requirements.txt"
+description = "Install Python dependencies in project venv"

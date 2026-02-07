@@ -1,5 +1,5 @@
 import "./index.css"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { VirtualKeyboard } from "./components/VirtualKeyboard"
 import type { KeyboardLayout } from "./layouts/us-qwerty"
 import { Trackpad } from "./components/Trackpad"
@@ -10,21 +10,26 @@ import { useSerial } from "./hooks/useSerial"
 console.log("App.tsx loading...")
 
 export default function App() {
-  const { ports, connected, connect, disconnect, send, error, refreshPorts, deviceName } =
+  const { ports, connected, connect, disconnect, send, error, refreshPorts, deviceName, lastCommandResult, bleEnabled, bleStatus } =
     useSerial()
   const [selectedPort, setSelectedPort] = useState("")
   const [connecting, setConnecting] = useState(false)
-  const [bleStatus, setBleStatus] = useState<
-    "connected" | "advertising" | "unknown"
-  >("unknown")
   const [keyboardLayout, setKeyboardLayout] = useState<KeyboardLayout>("windows")
+
+  // Auto-select if there's exactly one ESP32 serial port
+  useEffect(() => {
+    if (connected || selectedPort) return
+    const espPorts = ports.filter(p => /usbserial-\d+/i.test(p.path))
+    if (espPorts.length === 1) {
+      setSelectedPort(espPorts[0].path)
+    }
+  }, [ports, connected, selectedPort])
 
   const handleConnect = async () => {
     if (!selectedPort) return
     setConnecting(true)
     try {
       await connect(selectedPort, 115200)
-      setBleStatus("advertising")
     } finally {
       setConnecting(false)
     }
@@ -32,12 +37,23 @@ export default function App() {
 
   const handleDisconnect = () => {
     disconnect()
-    setBleStatus("unknown")
   }
 
   const handleSetDeviceName = (name: string) => {
     if (connected) {
       send(`N ${name}`)
+    }
+  }
+
+  const handleResetPairing = () => {
+    if (connected) {
+      send('B')
+    }
+  }
+
+  const handleToggleBle = (enabled: boolean) => {
+    if (connected) {
+      send(`T ${enabled ? '1' : '0'}`)
     }
   }
 
@@ -53,6 +69,8 @@ export default function App() {
         .join(" ")
       const command = `K ${key.modifiers} ${keyHex}`
       send(command)
+      // Send release after each press so consecutive same-key presses are registered individually
+      send('R')
     }
   }
 
@@ -86,6 +104,7 @@ export default function App() {
               ports={ports}
               connected={connected}
               connecting={connecting}
+              selectedPort={selectedPort}
               onPortSelect={setSelectedPort}
               onRefresh={refreshPorts}
               onConnect={handleConnect}
@@ -93,6 +112,10 @@ export default function App() {
               error={error || undefined}
               deviceName={deviceName}
               onSetDeviceName={handleSetDeviceName}
+              onResetPairing={handleResetPairing}
+              lastCommandResult={lastCommandResult}
+              bleEnabled={bleEnabled}
+              onToggleBle={handleToggleBle}
             />
 
             <Trackpad

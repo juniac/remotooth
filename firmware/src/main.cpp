@@ -13,6 +13,7 @@ static NimBLEHIDDevice* pHID = nullptr;
 static NimBLECharacteristic* pKeyboardInput = nullptr;
 static NimBLECharacteristic* pMouseInput = nullptr;
 static bool deviceConnected = false;
+static bool bleEnabled = false;
 
 static Preferences preferences;
 static char deviceName[30] = "Remotooth";
@@ -86,17 +87,26 @@ static const uint8_t hidReportDescriptor[] = {
 };
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-    void onConnect(NimBLEServer* pServer) {
+    void onConnect(NimBLEServer* pServer) override {
         deviceConnected = true;
         digitalWrite(LED_PIN, HIGH);
         Serial.println("STATUS:CONNECTED");
     }
 
-    void onDisconnect(NimBLEServer* pServer) {
+    void onDisconnect(NimBLEServer* pServer) override {
         deviceConnected = false;
         digitalWrite(LED_PIN, LOW);
         Serial.println("STATUS:DISCONNECTED");
         NimBLEDevice::startAdvertising();
+    }
+
+    void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
+        if (desc->sec_state.encrypted) {
+            Serial.println("STATUS:PAIRED");
+        } else {
+            Serial.println("STATUS:PAIR_FAIL");
+            pServer->disconnect(desc->conn_handle);
+        }
     }
 };
 
@@ -154,14 +164,62 @@ void configureAndStartAdvertising() {
     pAdvertising->start();
 }
 
+void initBLE() {
+    // Allow NimBLE stack to fully shut down after deinit before reinitializing
+    delay(200);
+    NimBLEDevice::init(deviceName);
+    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+
+    // Security: bonding + Just Works pairing for HID encryption
+    NimBLEDevice::setSecurityAuth(true, false, true);
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+
+    pServer = NimBLEDevice::createServer();
+    pServer->setCallbacks(new ServerCallbacks());
+
+    pHID = new NimBLEHIDDevice(pServer);
+    pHID->manufacturer("Remotooth");
+    pHID->pnp(0x02, 0x05AC, 0x820A, 0x0001);
+    pHID->hidInfo(0x00, 0x01);
+    pHID->reportMap((uint8_t*)hidReportDescriptor, sizeof(hidReportDescriptor));
+
+    pKeyboardInput = pHID->inputReport(KEYBOARD_REPORT_ID);
+    pMouseInput = pHID->inputReport(MOUSE_REPORT_ID);
+
+    pHID->startServices();
+    configureAndStartAdvertising();
+
+    bleEnabled = true;
+    Serial.println("BLE:ON");
+}
+
+void deinitBLE() {
+    if (deviceConnected) {
+        pServer->disconnect(pServer->getPeerInfo(0).getConnHandle());
+        delay(100);
+    }
+
+    NimBLEDevice::deinit(true);
+
+    pServer = nullptr;
+    pHID = nullptr;
+    pKeyboardInput = nullptr;
+    pMouseInput = nullptr;
+    deviceConnected = false;
+    bleEnabled = false;
+    digitalWrite(LED_PIN, LOW);
+
+    Serial.println("BLE:OFF");
+}
+
 void setup() {
     Serial.begin(115200);
     delay(1000);
     Serial.println("Remotooth starting...");
-    
+
     pinMode(LED_PIN, OUTPUT);
     digitalWrite(LED_PIN, LOW);
-    
+
     delay(100);
 
     // Load saved device name from NVS, fall back to "Remotooth"
@@ -171,41 +229,9 @@ void setup() {
     strncpy(deviceName, savedName.c_str(), sizeof(deviceName) - 1);
     deviceName[sizeof(deviceName) - 1] = '\0';
 
-    Serial.println("Init BLE...");
-    NimBLEDevice::init(deviceName);
-    Serial.println("BLE init done");
-    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
-    
-    Serial.println("Creating server...");
-    pServer = NimBLEDevice::createServer();
-    pServer->setCallbacks(new ServerCallbacks());
-    Serial.println("Server created");
-    
-    Serial.println("Creating HID device...");
-    pHID = new NimBLEHIDDevice(pServer);
-    Serial.println("HID device created");
-    
-    pHID->manufacturer("Remotooth");
-    pHID->pnp(0x02, 0x05AC, 0x820A, 0x0001);
-    pHID->hidInfo(0x00, 0x01);
-    
-    Serial.println("Setting report map...");
-    pHID->reportMap((uint8_t*)hidReportDescriptor, sizeof(hidReportDescriptor));
-    Serial.println("Report map set");
-    
-    pKeyboardInput = pHID->inputReport(KEYBOARD_REPORT_ID);
-    pMouseInput = pHID->inputReport(MOUSE_REPORT_ID);
-    
-    Serial.println("Starting services...");
-    pHID->startServices();
-    Serial.println("Services started");
-    
-    Serial.println("Starting advertising...");
-    configureAndStartAdvertising();
-    Serial.println("Advertising started");
-    
+    initBLE();
+
     Serial.println("Remotooth ready. Waiting for connection...");
-    Serial.println("STATUS:DISCONNECTED");
 }
 
 String inputBuffer = "";
@@ -260,10 +286,36 @@ void processCommand(const String& command) {
         }
 
         case 'S': {
-            if (deviceConnected) {
+            if (!bleEnabled) {
+                Serial.println("STATUS:OFF");
+            } else if (deviceConnected) {
                 Serial.println("STATUS:CONNECTED");
             } else {
                 Serial.println("STATUS:ADVERTISING");
+            }
+            break;
+        }
+
+        case 'T': {
+            if (command.length() == 1) {
+                // Query BLE state
+                Serial.println(bleEnabled ? "BLE:ON" : "BLE:OFF");
+            } else if (command.length() == 3 && command.charAt(1) == ' ') {
+                char arg = command.charAt(2);
+                if (arg == '1' && !bleEnabled) {
+                    initBLE();
+                    Serial.println("OK");
+                } else if (arg == '0' && bleEnabled) {
+                    deinitBLE();
+                    Serial.println("OK");
+                } else if ((arg == '1' && bleEnabled) || (arg == '0' && !bleEnabled)) {
+                    // Already in requested state
+                    Serial.println("OK");
+                } else {
+                    Serial.println("ERR:INVALID_PARAMS");
+                }
+            } else {
+                Serial.println("ERR:INVALID_PARAMS");
             }
             break;
         }
@@ -288,18 +340,31 @@ void processCommand(const String& command) {
                 preferences.putString("devName", deviceName);
                 preferences.end();
 
-                NimBLEDevice::setDeviceName(deviceName);
-
-                // Rebuild advertising data with new name (reset clears cached ad data)
-                if (!deviceConnected) {
-                    NimBLEDevice::getAdvertising()->stop();
-                    configureAndStartAdvertising();
-                }
+                // Full BLE reinit with new random address so cached-name
+                // clients (iOS, Windows) see this as a fresh device
+                deinitBLE();
+                NimBLEDevice::deleteAllBonds();
+                initBLE();
 
                 Serial.println("OK");
             } else {
                 Serial.println("ERR:INVALID_PARAMS");
             }
+            break;
+        }
+
+        case 'B': {
+            // Delete all bonding info and restart advertising
+            NimBLEDevice::deleteAllBonds();
+
+            if (deviceConnected) {
+                pServer->disconnect(pServer->getPeerInfo(0).getConnHandle());
+            }
+
+            NimBLEDevice::getAdvertising()->stop();
+            configureAndStartAdvertising();
+
+            Serial.println("OK");
             break;
         }
 

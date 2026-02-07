@@ -25,9 +25,11 @@ Remotooth is a hardware bridge solution that turns an ESP32 into a Bluetooth HID
 
 ## Software Requirements
 
-- [PlatformIO](https://platformio.org/) (CLI or VS Code extension)
-- [Node.js](https://nodejs.org/) 18+
-- [pnpm](https://pnpm.io/)
+- [mise](https://mise.jdx.dev/) (recommended) for automatic environment management
+- Or manual installation of:
+  - Python 3.12+
+  - Node.js 18+
+  - [pnpm](https://pnpm.io/)
 - USB drivers for your ESP32 (CP2102 or CH340, often pre-installed)
 
 ## Quick Start
@@ -39,7 +41,23 @@ git clone https://github.com/juniac/remotooth.git
 cd remotooth
 ```
 
-### 2. Build and Flash Firmware
+### 2. Setup Development Environment (Recommended)
+
+> For detailed firmware development setup, see [Firmware Development Setup](FIRMWARE-SETUP.md).
+
+Using mise for automatic environment management:
+
+```bash
+# Install mise (if not already installed)
+curl https://mise.run | sh
+
+# Install Python, uv, and PlatformIO in project venv
+mise install
+mise run install
+
+```
+
+### 3. Build and Flash Firmware
 
 ```bash
 cd firmware
@@ -55,7 +73,7 @@ The ESP32 will:
 - Start advertising as "Remotooth" Bluetooth device
 - LED (GPIO 2) will blink when advertising, solid when connected
 
-### 3. Install and Run the Desktop App
+### 4. Install and Run the Desktop App
 
 ```bash
 cd desktop-app
@@ -63,7 +81,7 @@ pnpm install
 pnpm run dev
 ```
 
-### 4. Connect and Use
+### 5. Connect and Use
 
 1. **Select Port**: In the app, select your ESP32's serial port (e.g., `/dev/cu.usbserial-0001` or `/dev/tty.usbserial-0001` (digits vary by device) on macOS or `COM*` on Windows)
 2. **Connect**: Click "Connect" to establish USB serial connection
@@ -205,32 +223,6 @@ USB HID Usage Tables v1.4 keycodes are used:
 1. Select correct port from dropdown
 2. Check no other app is using the serial port
 3. On macOS: may need to use `/dev/cu.*` instead of `/dev/tty.*`
-
-## Development
-
-### Firmware Development
-
-```bash
-cd firmware
-
-# Build
-pio run
-
-# Upload
-pio run --target upload
-
-# Monitor serial output
-pio device monitor
-```
-
-### App Development
-
-```bash
-cd desktop-app
-pnpm install
-pnpm run dev     # Dev server with hot reload
-pnpm run build   # Production build
-```
 
 ## Architecture
 

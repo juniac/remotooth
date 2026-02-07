@@ -123,14 +123,78 @@ N <device_name>\n
 **Response:** `OK` on success, `ERR:INVALID_PARAMS` if empty or exceeds 29 characters
 
 **Notes:**
-- If a BLE client is connected, the name change takes effect on the next advertising cycle
-- The existing connection is NOT dropped
+- Name change triggers a full BLE reinit: disconnect, delete all bonds, generate new random MAC address, restart advertising
+- This ensures clients that cache by BD_ADDR (iOS, Windows) see the new name immediately
+- All existing pairings are cleared as a side effect
 
 **Examples:**
 ```
 N                  # Query current name → NAME:Remotooth
 N MyKeyboard       # Set name to "MyKeyboard" → OK
 N                  # Query again → NAME:MyKeyboard
+```
+
+---
+
+### Bond Reset Command (B)
+
+Deletes all BLE bonding information, disconnects any connected device, and restarts advertising. Use this to resolve pairing issues or stale connection state.
+
+**Format:**
+```
+B\n
+```
+
+**Response:** `OK`
+
+**Effect:**
+- All stored bonding/pairing data is deleted
+- Any connected device is disconnected
+- BLE advertising restarts with fresh state
+
+**Example:**
+```
+B                  # Reset all pairings → OK
+```
+
+---
+
+### BLE Toggle Command (T)
+
+Turns BLE on or off, or queries the current BLE state. When BLE is turned off, the NimBLE stack is fully deinitialized and all connections are dropped. Turning it back on reinitializes BLE from scratch.
+
+**Query Format:**
+```
+T\n
+```
+
+**Response:** `BLE:ON` or `BLE:OFF`
+
+**Set Format:**
+```
+T <state>\n
+```
+
+**Parameters:**
+- `<state>`: `1` to enable BLE, `0` to disable BLE
+
+**Response:** `OK` on success, `ERR:INVALID_PARAMS` if invalid argument
+
+**Effect (T 0):**
+- Any connected BLE device is disconnected
+- NimBLE stack is fully deinitialized (frees memory)
+- LED turns off
+
+**Effect (T 1):**
+- NimBLE stack is reinitialized with current device name
+- HID services are recreated and advertising starts
+
+**Examples:**
+```
+T                  # Query state → BLE:ON
+T 0                # Disable BLE → OK
+T                  # Query state → BLE:OFF
+T 1                # Enable BLE → OK
 ```
 
 ---
@@ -255,16 +319,21 @@ STATUS:<state>\n
 ```
 
 **States:**
-- `CONNECTED`: Device is connected and ready
-- `DISCONNECTED`: Device is not connected to a host
-- `BUSY`: Device is processing a command
-- `ERROR`: Device is in an error state
+- `CONNECTED`: BLE client is connected
+- `ADVERTISING`: BLE is on and advertising, not yet connected
+- `DISCONNECTED`: BLE client disconnected, returning to advertising
+- `PAIRED`: BLE pairing/authentication completed successfully
+- `PAIR_FAIL`: BLE pairing/authentication failed, client disconnected
+- `OFF`: BLE is disabled (via `T 0`)
 
 **Examples:**
 ```
 STATUS:CONNECTED
+STATUS:PAIRED
+STATUS:PAIR_FAIL
 STATUS:DISCONNECTED
-STATUS:BUSY
+STATUS:ADVERTISING
+STATUS:OFF
 ```
 
 ---
